@@ -4,7 +4,8 @@ The panel (``frontend/proxmox-panel.js``) has six tabs: Nodes, Virtual machines,
 Settings. It reads the states of the Proxmox VE entities and acts by pressing their buttons, so it only needs:
 
 - ``proxmox_panel/inventory``: the nodes, virtual machines, containers and storages with their entity ids, the hidden
-  nodes and what runs on them left out (every node is listed in ``all_nodes`` for the settings);
+  nodes, what runs on them and the machines and storages the Hide unavailable and Hide disabled settings leave out
+  (every node is listed in ``all_nodes`` for the settings);
 - ``proxmox_panel/settings`` / ``proxmox_panel/update_settings``: the settings (options of the entry);
 - ``proxmox_panel/cards``: what the Lovelace cards need (the inventory and whether actions are confirmed).
 
@@ -26,6 +27,8 @@ from homeassistant.helpers import entity_registry as er
 from .const import (
     CONF_CONFIRM_ACTIONS,
     CONF_HIDDEN_NODES,
+    CONF_HIDE_DISABLED,
+    CONF_HIDE_UNAVAILABLE,
     DEFAULTS,
     DOMAIN,
     PANEL_ICON,
@@ -74,6 +77,50 @@ def visible_inventory(inventory: dict[str, Any], hidden: list[str]) -> dict[str,
     out = {**inventory, "node": [node for node in inventory.get("node", []) if node["id"] not in ids]}
     for kind in NODE_CHILDREN:
         out[kind] = [item for item in inventory.get(kind, []) if item.get("node") not in ids]
+    return out
+
+
+# The states a Home Assistant entity is left in when what it reads is gone
+UNAVAILABLE_STATES = ("unavailable", "unknown")
+
+
+def _all_unavailable(hass: HomeAssistant, item: dict[str, Any]) -> bool:
+    """Whether every entity of a machine, container, storage, disk or datastore is unavailable (or not loaded).
+
+    An item with no enabled entity at all is not unavailable: it is disabled, and the other setting hides it.
+    """
+    entity_ids = list((item.get("entities") or {}).values())
+    if not entity_ids:
+        return False
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        if state is not None and state.state not in UNAVAILABLE_STATES:
+            return False
+    return True
+
+
+def _all_disabled(item: dict[str, Any]) -> bool:
+    """Whether every entity of the item is disabled in Home Assistant (none is enabled, some are disabled)."""
+    return not item.get("entities") and bool(item.get("disabled"))
+
+
+def filtered_inventory(hass: HomeAssistant, inventory: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """The inventory without the items the Hide unavailable and Hide disabled settings leave out.
+
+    The nodes are never filtered: a node that is down is what the sidebar count warns about, and the Visible nodes
+    setting already hides a whole server. The cached inventory is left untouched.
+    """
+    hide_unavailable = bool(current.get(CONF_HIDE_UNAVAILABLE))
+    hide_disabled = bool(current.get(CONF_HIDE_DISABLED))
+    if not (hide_unavailable or hide_disabled):
+        return inventory
+    out = {**inventory}
+    for kind in NODE_CHILDREN:
+        out[kind] = [
+            item
+            for item in inventory.get(kind, [])
+            if not (hide_disabled and _all_disabled(item)) and not (hide_unavailable and _all_unavailable(hass, item))
+        ]
     return out
 
 
@@ -138,10 +185,11 @@ def async_register_commands(hass: HomeAssistant) -> None:
 def _ws_inventory(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     current = settings(_entry(hass))
     inventory = cached_inventory(hass)
+    shown = filtered_inventory(hass, visible_inventory(inventory, current[CONF_HIDDEN_NODES]), current)
     connection.send_result(
         msg["id"],
         {
-            **visible_inventory(inventory, current[CONF_HIDDEN_NODES]),
+            **shown,
             "all_nodes": node_choices(inventory),
             "settings": current,
         },

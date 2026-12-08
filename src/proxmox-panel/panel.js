@@ -946,6 +946,8 @@ export class ProxmoxPanel extends HTMLElement {
         ${toggle("show_stopped", "s_show_stopped")}
         ${toggle("confirm_actions", "s_confirm")}
         ${toggle("hide_inactive_storage", "s_hide_storage")}
+        ${toggle("hide_unavailable", "s_hide_unavailable")}
+        ${toggle("hide_disabled", "s_hide_disabled")}
         ${toggle("show_history", "s_show_history")}
         ${visible}
         <div class="bar-save"><button class="act" data-action="save"${changed ? "" : " disabled"}>${esc(this._t("save"))}</button>
@@ -987,14 +989,17 @@ export class ProxmoxPanel extends HTMLElement {
   async _save() {
     try {
       const nodesChanged = "hidden_nodes" in this._draft;
+      // Whether the machines and storages shown come from the server: they are filtered by these two settings
+      const shownChanged = "hide_unavailable" in this._draft || "hide_disabled" in this._draft;
       const res = await this._hass.callWS({ type: "proxmox_panel/update_settings", ...this._draft });
       if (res.ok) {
         this._settings = res.settings;
         if (this._inv) this._inv.settings = res.settings;
         this._draft = {};
         this._saved = true;
-        // The hidden nodes are left out by the integration: the inventory, read again
-        if (nodesChanged) {
+        // The hidden nodes and the hidden machines and storages are left out by the integration: the inventory, read
+        // again
+        if (nodesChanged || shownChanged) {
           this._node = "";
           await this._load();
         }

@@ -311,3 +311,36 @@ test("settings: Visible nodes lists every node, a ticked box per visible node; s
   p._draft = { hidden_nodes: [] };
   assert.equal(p._dirty(), true);
 });
+
+test("settings: Hide unavailable and Hide disabled entities toggles; saving them reads the inventory again", async () => {
+  const calls = [];
+  const p = panel(calls);
+  const html = p._settingsHtml();
+  assert.match(html, /data-key="hide_unavailable"/);
+  assert.match(html, /data-key="hide_disabled"/);
+  assert.doesNotMatch(html, /data-key="hide_unavailable" checked/);
+  p._settings = { ...p._settings, hide_unavailable: true, hide_disabled: false };
+  assert.match(p._settingsHtml(), /data-key="hide_unavailable" checked/);
+  // Flipping one is a change (the same value is not)
+  p._draft = { hide_disabled: true };
+  assert.equal(p._dirty(), true);
+  p._draft = { hide_disabled: false };
+  assert.equal(p._dirty(), false);
+  // The integration leaves the items out: the inventory is read again, the node filter reset
+  let loaded = 0;
+  p._load = async () => {
+    loaded += 1;
+  };
+  p._loadHistory = async () => {};
+  p._node = "production";
+  p._hass.callWS = async (msg) => ({ ok: true, settings: { ...p._settings, ...msg } });
+  p._draft = { hide_disabled: true };
+  await p._save();
+  assert.equal(loaded, 1);
+  assert.equal(p._node, "");
+  assert.equal(p._settings.hide_disabled, true);
+  // A setting the panel does not filter with leaves the inventory alone
+  p._draft = { show_history: true };
+  await p._save();
+  assert.equal(loaded, 1);
+});

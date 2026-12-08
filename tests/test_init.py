@@ -160,6 +160,64 @@ def test_visible_inventory_hides_nodes_and_their_children():
     ]
 
 
+def _item(item_id, node: str | None = "n1", entities=None, disabled=None):
+    return {"id": item_id, "node": node, "entities": entities or {}, "disabled": disabled or []}
+
+
+async def test_filtered_inventory_hides_unavailable_and_disabled(hass: HomeAssistant):
+    from custom_components.proxmox_panel.panel import filtered_inventory
+
+    hass.states.async_set("sensor.running", "running")
+    hass.states.async_set("sensor.gone", "unavailable")
+    hass.states.async_set("sensor.unknown", "unknown")
+    inventory = {
+        "configured": True,
+        "node": [_item("n1", node=None, entities={"status": "sensor.running"})],
+        "vm": [
+            _item("v1", entities={"status": "sensor.running"}),
+            _item("v2", entities={"status": "sensor.gone", "cpu": "sensor.unknown"}),
+            _item("v3", entities={}, disabled=["status", "cpu"]),
+        ],
+        "container": [_item("c1", entities={})],  # no entity at all: neither unavailable nor disabled
+        "storage": [_item("s1", entities={"usage": "sensor.missing"})],  # no state: not loaded, unavailable
+        "disk": [],
+        "pbs": [],
+    }
+    # Off by default: nothing is left out
+    assert filtered_inventory(hass, inventory, {"hide_unavailable": False, "hide_disabled": False}) is inventory
+    # Unavailable: a machine deleted from Proxmox, a second server that is off
+    out = filtered_inventory(hass, inventory, {"hide_unavailable": True, "hide_disabled": False})
+    assert [i["id"] for i in out["vm"]] == ["v1", "v3"]
+    assert [i["id"] for i in out["storage"]] == []
+    assert [i["id"] for i in out["container"]] == ["c1"]
+    assert [n["id"] for n in out["node"]] == ["n1"]  # a node down is what the sidebar count warns about
+    assert len(inventory["vm"]) == 3  # the cached inventory is left untouched
+    # Disabled: every entity disabled in Home Assistant
+    out = filtered_inventory(hass, inventory, {"hide_unavailable": False, "hide_disabled": True})
+    assert [i["id"] for i in out["vm"]] == ["v1", "v2"]
+    assert [i["id"] for i in out["container"]] == ["c1"]
+    assert [i["id"] for i in out["storage"]] == ["s1"]
+    # Both
+    out = filtered_inventory(hass, inventory, {"hide_unavailable": True, "hide_disabled": True})
+    assert [i["id"] for i in out["vm"]] == ["v1"]
+    assert [i["id"] for i in out["storage"]] == []
+
+
+async def test_update_hide_unavailable_and_disabled(hass: HomeAssistant, hass_ws_client):
+    entry = await _setup(hass)
+    client = await hass_ws_client(hass)
+    assert entry.options["hide_unavailable"] is False and entry.options["hide_disabled"] is False
+    await client.send_json_auto_id({"type": f"{DOMAIN}/update_settings", "hide_unavailable": True})
+    res = await client.receive_json()
+    assert res["success"] and res["result"]["settings"]["hide_unavailable"] is True
+    await hass.async_block_till_done()
+    assert entry.options["hide_unavailable"] is True
+    # Not a bool: rejected
+    await client.send_json_auto_id({"type": f"{DOMAIN}/update_settings", "hide_disabled": "yes"})
+    res = await client.receive_json()
+    assert not res["success"]
+
+
 async def test_update_hidden_nodes(hass: HomeAssistant, hass_ws_client):
     entry = await _setup(hass)
     client = await hass_ws_client(hass)
