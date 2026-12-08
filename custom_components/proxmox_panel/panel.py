@@ -39,7 +39,7 @@ from .const import (
     PROXMOX_VE_DOMAINS,
     VERSION,
 )
-from .discovery import async_inventory
+from .discovery import CUSTOM_SLOTS, SLOTS, async_inventory
 
 
 def settings(entry: ConfigEntry | None) -> dict[str, Any]:
@@ -84,15 +84,43 @@ def visible_inventory(inventory: dict[str, Any], hidden: list[str]) -> dict[str,
 UNAVAILABLE_STATES = ("unavailable", "unknown")
 
 
+def _button_slots(kind: str) -> set[str]:
+    """The item's slots that are buttons: the actions (start, stop…), which act on the item and read no value."""
+    return set(SLOTS.get(kind, {}).get("button", {}).values()) | set(
+        CUSTOM_SLOTS.get(kind, {}).get("button", {}).values()
+    )
+
+
+def _value_entities(item: dict[str, Any]) -> dict[str, str]:
+    """The slots of the item that tell something about it, with their entity id.
+
+    The buttons are left out: they are stateless, so Home Assistant keeps them ``unknown`` whatever the item does,
+    and they would make a healthy machine look unavailable (juju35/ha-proxmox#52).
+    """
+    buttons = _button_slots(item.get("kind") or "")
+    return {
+        slot: entity_id
+        for slot, entity_id in (item.get("entities") or {}).items()
+        if slot not in buttons and not entity_id.startswith("button.")
+    }
+
+
+def _value_disabled(item: dict[str, Any]) -> list[str]:
+    """The slots of the item that are disabled in Home Assistant, the buttons left out."""
+    buttons = _button_slots(item.get("kind") or "")
+    return [slot for slot in item.get("disabled") or [] if slot not in buttons]
+
+
 def _all_unavailable(hass: HomeAssistant, item: dict[str, Any]) -> bool:
     """Whether every entity of a machine, container, storage, disk or datastore is unavailable (or not loaded).
 
-    An item with no enabled entity at all is not unavailable: it is disabled, and the other setting hides it.
+    The buttons are not counted: they are always ``unknown``, so a machine whose only enabled entities are its
+    actions is not unavailable, it is disabled (the other setting hides it).
     """
-    entity_ids = list((item.get("entities") or {}).values())
-    if not entity_ids:
+    entities = _value_entities(item)
+    if not entities:
         return False
-    for entity_id in entity_ids:
+    for entity_id in entities.values():
         state = hass.states.get(entity_id)
         if state is not None and state.state not in UNAVAILABLE_STATES:
             return False
@@ -100,8 +128,11 @@ def _all_unavailable(hass: HomeAssistant, item: dict[str, Any]) -> bool:
 
 
 def _all_disabled(item: dict[str, Any]) -> bool:
-    """Whether every entity of the item is disabled in Home Assistant (none is enabled, some are disabled)."""
-    return not item.get("entities") and bool(item.get("disabled"))
+    """Whether every entity of the item is disabled in Home Assistant (none is enabled, some are disabled).
+
+    The buttons are not counted: a machine left with only its actions would otherwise stay in the panel forever.
+    """
+    return not _value_entities(item) and bool(_value_disabled(item))
 
 
 def filtered_inventory(hass: HomeAssistant, inventory: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
