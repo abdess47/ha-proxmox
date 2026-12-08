@@ -160,6 +160,80 @@ def test_visible_inventory_hides_nodes_and_their_children():
     ]
 
 
+def _item(item_id, node: str | None = "n1", entities=None, disabled=None):
+    return {"id": item_id, "node": node, "entities": entities or {}, "disabled": disabled or []}
+
+
+def test_filtered_inventory_hides_disabled():
+    from custom_components.proxmox_panel.panel import filtered_inventory
+
+    inventory = {
+        "configured": True,
+        "node": [_item("n1", node=None, disabled=["cpu", "memory_pct"])],
+        "vm": [
+            _item("v1", entities={"status": "sensor.running"}),
+            _item("v2", entities={"status": "sensor.gone"}),  # unavailable: the panel hides it, from the live states
+            _item("v3", entities={}, disabled=["status", "cpu"]),
+        ],
+        "container": [_item("c1", entities={})],  # no entity at all: not disabled
+        "storage": [_item("s1", entities={}, disabled=["usage"])],
+        "disk": [],
+        "pbs": [],
+    }
+    # Off by default: nothing is left out, Hide unavailable is not applied here
+    assert filtered_inventory(inventory, {"hide_unavailable": True, "hide_disabled": False}) is inventory
+    out = filtered_inventory(inventory, {"hide_unavailable": False, "hide_disabled": True})
+    assert [i["id"] for i in out["vm"]] == ["v1", "v2"]
+    assert [i["id"] for i in out["container"]] == ["c1"]
+    assert [i["id"] for i in out["storage"]] == []
+    assert [n["id"] for n in out["node"]] == ["n1"]  # a node down is what the sidebar count warns about
+    assert len(inventory["vm"]) == 3  # the cached inventory is left untouched
+
+
+def test_filtered_inventory_never_counts_buttons():
+    """A button is no reason to keep an item whose values are all disabled (#52)."""
+    from custom_components.proxmox_panel.panel import filtered_inventory
+
+    def vm(item_id, entities, disabled):
+        return {"kind": "vm", "id": item_id, "node": "n1", "entities": entities, "disabled": disabled}
+
+    inventory = {
+        "configured": True,
+        "node": [],
+        "vm": [
+            # Only its actions are enabled: disabled once the buttons are left out
+            vm("v1", {"restart": "button.v1_restart"}, ["cpu"]),
+            # A healthy machine keeps its buttons: it stays
+            vm("v2", {"status": "sensor.v2_status", "restart": "button.v2_restart"}, []),
+            # Disabled buttons among disabled values: still disabled
+            vm("v3", {"restart": "button.v3_restart"}, ["status", "cpu", "start", "stop"]),
+            # Only buttons are disabled, a value is enabled: shown
+            vm("v4", {"status": "sensor.v4_status"}, ["start", "stop"]),
+        ],
+        "container": [],
+        "storage": [],
+        "disk": [],
+        "pbs": [],
+    }
+    out = filtered_inventory(inventory, {"hide_unavailable": False, "hide_disabled": True})
+    assert [i["id"] for i in out["vm"]] == ["v2", "v4"]
+
+
+async def test_update_hide_unavailable_and_disabled(hass: HomeAssistant, hass_ws_client):
+    entry = await _setup(hass)
+    client = await hass_ws_client(hass)
+    assert entry.options["hide_unavailable"] is False and entry.options["hide_disabled"] is False
+    await client.send_json_auto_id({"type": f"{DOMAIN}/update_settings", "hide_unavailable": True})
+    res = await client.receive_json()
+    assert res["success"] and res["result"]["settings"]["hide_unavailable"] is True
+    await hass.async_block_till_done()
+    assert entry.options["hide_unavailable"] is True
+    # Not a bool: rejected
+    await client.send_json_auto_id({"type": f"{DOMAIN}/update_settings", "hide_disabled": "yes"})
+    res = await client.receive_json()
+    assert not res["success"]
+
+
 async def test_update_hidden_nodes(hass: HomeAssistant, hass_ws_client):
     entry = await _setup(hass)
     client = await hass_ws_client(hass)

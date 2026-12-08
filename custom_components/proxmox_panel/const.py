@@ -1,7 +1,7 @@
 """Constants for the Proxmox Panel integration."""
 
 DOMAIN = "proxmox_panel"
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 
 # The core Proxmox VE integration, whose devices and entities the panel shows
 PROXMOX_DOMAIN = "proxmoxve"
@@ -42,10 +42,18 @@ CONF_SHOW_HISTORY = "show_history"
 # on once a month, say. Their machines, containers, storage, disks and datastores go with them; the entities stay
 # untouched.
 CONF_HIDDEN_NODES = "hidden_nodes"
+# Machines, containers, storages, disks and datastores left out of the panel: the ones whose entities are all
+# unavailable (a machine deleted from Proxmox, a second server powered off) and the ones whose entities are all
+# disabled in Home Assistant. The entities stay untouched; the nodes themselves are kept, as a node down is what the
+# sidebar count warns about (use the Visible nodes setting to hide a whole server).
+CONF_HIDE_UNAVAILABLE = "hide_unavailable"
+CONF_HIDE_DISABLED = "hide_disabled"
 DEFAULTS = {
     CONF_SHOW_STOPPED: True,
     CONF_CONFIRM_ACTIONS: True,
     CONF_HIDE_INACTIVE_STORAGE: False,
     CONF_SHOW_HISTORY: True,
     CONF_HIDDEN_NODES: [],
+    CONF_HIDE_UNAVAILABLE: False,
+    CONF_HIDE_DISABLED: False,
 }
