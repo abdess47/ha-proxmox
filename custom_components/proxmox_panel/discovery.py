@@ -433,7 +433,7 @@ def _drop_duplicates(inventory: Inventory) -> None:
     """Keep one item when two entries report the same object of the same node of the same Proxmox host.
 
     Running the built-in integration and the custom one against the same Proxmox lists every node, machine, container
-    and storage twice, the second time with the entities the user disabled or left out (juju35/ha-proxmox#32). The
+    and storage twice, the second time with the entities the user disabled or left out. The
     item with the most available entities wins, so that the panel keeps the sensors that report; a tie keeps the
     first entry, in the order of ``PROXMOX_VE_DOMAINS``.
     """

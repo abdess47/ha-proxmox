@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.1 - 2026-12-09
+
+### Fixes
+- Panel: one entry per object even when two Proxmox entries point at the same server — a node, a machine, a container, a storage or a disk reported by both entries showed up twice, the second copy with no entity at all; the panel now keeps the copy that carries the entities and lists an object of the losing entry under the node that stayed, and it ignores the node prefix a custom storage key carries (`pve1/local-lvm` matching `local-lvm`)
+
 ## 1.10.0 - 2026-12-08
 
 ### Features
