@@ -6,6 +6,7 @@
 - Panel: Hide unavailable entities and Hide disabled entities settings — machines, containers, storage, disks and datastores whose entities are all unavailable or all disabled in Home Assistant are left out of every tab and of the sidebar count; the leftovers of a machine deleted from Proxmox, or of a second server that is off, no longer show. The entities stay in Home Assistant, the nodes are kept (the offline warnings still cover them) and the cards still show an item when you pick it
 
 ### Fixes
+- Panel: one entry per object even when two Proxmox entries point at the same server — a machine, a container, a storage or a node reported by both entries showed up twice (the second copy usually with no entity at all); the panel now keeps the copy that carries the entities, and an object whose reporting copy belonged to the other entry is listed under the node that stayed (#32)
 - Panel: the buttons (start, stop, restart…) are never counted by the two settings — Home Assistant keeps them `unknown` whatever the machine does, so they neither make a healthy machine look unavailable nor keep a machine shown once all of its values are disabled
 
 ## 1.9.0 - 2026-12-06

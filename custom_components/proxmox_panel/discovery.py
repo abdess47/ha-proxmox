@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
@@ -414,6 +415,55 @@ def _sort_key(item: Item) -> tuple:
     return (1, 0, item.name.lower())
 
 
+def _duplicate_key(item: Item, node_keys: dict[str, str]) -> tuple[str, str, str | None, str] | None:
+    """What makes two items the same object of Proxmox, or None when the item cannot be told from another entry's
+    (no URL means no host)."""
+    if not item.url:
+        return None
+    return (
+        urlsplit(item.url).netloc.lower(),
+        item.kind,
+        node_keys.get(item.node or ""),
+        # The custom integration prefixes a storage key with its node (`pve1/local-lvm`), the built-in one does not.
+        item.key.rsplit("/", 1)[-1],
+    )
+
+
+def _drop_duplicates(inventory: Inventory) -> None:
+    """Keep one item when two entries report the same object of the same node of the same Proxmox host.
+
+    Running the built-in integration and the custom one against the same Proxmox lists every node, machine, container
+    and storage twice, the second time with the entities the user disabled or left out (juju35/ha-proxmox#32). The
+    item with the most available entities wins, so that the panel keeps the sensors that report; a tie keeps the
+    first entry, in the order of ``PROXMOX_VE_DOMAINS``.
+    """
+    node_keys = {item.id: item.key.rsplit("/", 1)[-1] for item in inventory.node}
+    node_survivors: dict[str, str] = {}
+    for kind in ("node", "vm", "container", "storage"):
+        items = getattr(inventory, kind)
+        kept: dict[tuple, Item] = {}
+        for item in items:
+            key = _duplicate_key(item, node_keys)
+            if key is not None and (key not in kept or len(item.entities) > len(kept[key].entities)):
+                kept[key] = item
+        if kind == "node":
+            node_survivors = {
+                item.id: kept[key].id
+                for item in items
+                if (key := _duplicate_key(item, node_keys)) is not None and kept[key] is not item
+            }
+        setattr(
+            inventory,
+            kind,
+            [item for item in items if (key := _duplicate_key(item, node_keys)) is None or kept[key] is item],
+        )
+    # An item of a dropped entry whose node was dropped too must show under the node that stayed.
+    for kind in ("vm", "container", "storage"):
+        for item in getattr(inventory, kind):
+            if item.node in node_survivors:
+                item.node = node_survivors[item.node]
+
+
 def _add_sensors_inventory(hass: HomeAssistant, inventory: Inventory, devices, entities) -> None:
     """Add the devices and entities of every Proxmox Extended Sensors entry (juju35/ha-proxmox#14)."""
     for entry in hass.config_entries.async_entries(PROXMOX_SENSORS_DOMAIN):
@@ -522,6 +572,7 @@ def async_inventory(hass: HomeAssistant) -> Inventory:
                 else:
                     item.entities[slot] = ent.entity_id
             getattr(inventory, kind).append(item)
+    _drop_duplicates(inventory)
     _add_sensors_inventory(hass, inventory, devices, entities)
     for kind in INVENTORY_KINDS:
         getattr(inventory, kind).sort(key=_sort_key)
